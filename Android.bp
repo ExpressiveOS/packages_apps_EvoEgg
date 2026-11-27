@@ -1,18 +1,52 @@
 //
 // Copyright (C) 2019-2024 The Evolution X Project
+// Copyright (C) 2026 The ExpressiveOS Project
 // SPDX-License-Identifier: Apache-2.0
 //
 
 android_app {
     name: "ExpressiveEgg",
-    srcs: ["src/**/*.java"],
+    manifest: "AndroidManifest.xml",
+
+    srcs: [
+        "src/**/*.kt",
+    ],
     resource_dirs: ["res"],
+
     certificate: "platform",
     platform_apis: true,
     system_ext_specific: true,
 
+    optimize: {
+        enabled: false,
+    },
+
     static_libs: [
+        "ax_compose",
+        "androidx.activity_activity-compose",
+        "androidx.appcompat_appcompat",
         "androidx.core_core",
-        "androidx.preference_preference",
+        "androidx.core_core-ktx",
+        "com.google.android.material_material",
+        "androidx.compose.animation_animation",
+        "androidx.compose.animation_animation-core",
+        "androidx.compose.foundation_foundation",
+        "androidx.compose.material3_material3",
+        "androidx.compose.material_material-icons-core",
+        "androidx.compose.material_material-icons-extended",
+        "androidx.compose.runtime_runtime",
+        "androidx.compose.ui_ui",
+        "androidx.graphics_graphics-shapes",
+        "androidx.lifecycle_lifecycle-runtime-compose",
+        "androidx.lifecycle_lifecycle-runtime-ktx",
+        "kotlin-stdlib",
+        "kotlinx-coroutines-android",
+        "kotlinx-coroutines-core",
+    ],
+
+    kotlincflags: [
+        "-Xjvm-default=all",
+        "-opt-in=kotlin.RequiresOptIn",
+        "-P plugin:androidx.compose.compiler.plugins.kotlin:sourceInformation=true",
     ],
 }

@@ -1,21 +1,26 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-     Copyright (C) 2014-2016 The OmniROM Project
-     Copyright (C) 2021 The Evolution X Project
-     Copyright (C) 2018 The Xiaomi-SDM660 Project
-     Copyright (C) 2018-2021 crDroid Android Project
-
-    Licensed under the Apache License, Version 2.0 (the "License");
-    you may not use this file except in compliance with the License.
-    You may obtain a copy of the License at
-        http://www.apache.org/licenses/LICENSE-2.0
-    Unless required by applicable law or agreed to in writing, software
-    distributed under the License is distributed on an "AS IS" BASIS,
-    WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-    See the License for the specific language governing permissions and
-    limitations under the License.
+     Copyright (C) 2026 The ExpressiveOS Project
+     SPDX-License-Identifier: Apache-2.0
 -->
-<resources>
+<resources xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2">
     <string name="app_title">ExpressiveOS Egg</string>
-    <string name="app_summary">Haha</string>
+    <string name="app_summary">ExpressiveOS 2.0 Playground</string>
+    <string name="egg_badge_version" translatable="false">ExpressiveOS 2.0 · Android 17</string>
+    <string name="egg_centerpiece_monogram" translatable="false">2.0</string>
+    <string name="egg_hint_subtitle">Tap to morph · Multi-tap for harmonics · Drag, pinch &amp; fling</string>
+    <string name="egg_mood_monet">Monet</string>
+    <string name="egg_mood_bloom">Bloom</string>
+    <string name="egg_mood_solar">Solar</string>
+    <string name="egg_mood_aurora">Aurora</string>
+    <string name="egg_mood_holiday">Holiday</string>
+    <string name="egg_shape_cookie">Cookie 7</string>
+    <string name="egg_shape_burst">Soft Burst</string>
+    <string name="egg_shape_clover">Clover</string>
+    <string name="egg_shape_squircle">Squircle</string>
+    <string name="egg_shape_pill">Pill</string>
+    <string name="egg_harmonics_counter">Harmonics <xliff:g id="count" example="4">%1$d</xliff:g> · Taps <xliff:g id="taps" example="12">%2$d</xliff:g></string>
+    <string name="egg_action_burst">Burst</string>
+    <string name="egg_action_reset">Reset</string>
+    <string name="egg_action_close">Close</string>
 </resources>

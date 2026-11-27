@@ -3,35 +3,38 @@
     xmlns:tools="http://schemas.android.com/tools"
     package="org.expressiveos.easteregg"
     android:sharedUserId="android.uid.system"
-    android:versionCode="1"
-    android:versionName="R">
+    android:versionCode="2"
+    android:versionName="2.0">
 
     <uses-sdk
-        android:minSdkVersion="28"
-        android:targetSdkVersion="29" />
+        android:minSdkVersion="31"
+        android:targetSdkVersion="36" />
 
     <application
         android:allowBackup="false"
+        android:enableOnBackInvokedCallback="true"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_title"
+        android:supportsRtl="true"
         android:theme="@style/AppTheme">
-	
-        <provider
-            android:name="androidx.startup.InitializationProvider" 
-            android:authorities="${applicationId}.androidx-startup"
-            tools:replace="android:authorities"/>
 
-            <activity
-		android:name=".EasterEgg"
-		android:exported="true"
-		android:label="@string/app_title"
-		android:hardwareAccelerated="true"
-		android:launchMode="singleInstance"
-		android:excludeFromRecents="true">
-		<intent-filter>
-			<action android:name="android.intent.action.MAIN" />
-			<category android:name="android.intent.category.DEFAULT" />
-		</intent-filter>
-	</activity>
-     </application>
+        <provider
+            android:name="androidx.startup.InitializationProvider"
+            android:authorities="org.expressiveos.easteregg.androidx-startup"
+            android:exported="false"
+            tools:replace="android:authorities" />
+
+        <activity
+            android:name=".EasterEgg"
+            android:exported="true"
+            android:label="@string/app_title"
+            android:hardwareAccelerated="true"
+            android:launchMode="singleInstance"
+            android:excludeFromRecents="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+    </application>
 </manifest>
