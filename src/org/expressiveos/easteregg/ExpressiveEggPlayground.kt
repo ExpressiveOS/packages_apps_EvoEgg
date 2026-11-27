@@ -25,6 +25,7 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.VectorConverter
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.withInfiniteAnimationFrameMillis
@@ -48,6 +49,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.offset
@@ -55,7 +57,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -70,8 +77,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.FloatState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -89,15 +98,25 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -105,8 +124,6 @@ import androidx.graphics.shapes.Morph
 import com.android.axion.compose.expressive.ExpressiveBlurSurface
 import com.android.axion.compose.expressive.ExpressiveMorphButton
 import com.android.axion.compose.expressive.ExpressivePolygons
-import com.android.axion.compose.expressive.ExpressiveSegmentOption
-import com.android.axion.compose.expressive.ExpressiveSegmentedButtonRow
 import com.android.axion.compose.expressive.ExpressiveShapePreset
 import com.android.axion.compose.expressive.MorphPolygonShape
 import com.android.axion.compose.expressive.rememberExpressiveHaptics
@@ -226,14 +243,16 @@ fun ExpressiveEggPlayground(
     val spinDegrees = remember { Animatable(0f) }
     var physicsJob by remember { mutableStateOf<Job?>(null) }
 
-    var ambientSeconds by remember { mutableFloatStateOf(0f) }
+    // Keep ambient clock as FloatState and read ONLY inside layout/graphicsLayer phases so
+    // the 60-120Hz clock never triggers composition or Path allocations when idle.
+    val ambientSecondsState = remember { mutableFloatStateOf(0f) }
     LaunchedEffect(reducedMotion) {
         if (reducedMotion) return@LaunchedEffect
         var startMillis = -1L
         while (isActive) {
             withInfiniteAnimationFrameMillis { frameMs ->
                 if (startMillis < 0L) startMillis = frameMs
-                ambientSeconds = (frameMs - startMillis) / 1000f
+                ambientSecondsState.floatValue = (frameMs - startMillis) / 1000f
             }
         }
     }
@@ -262,7 +281,17 @@ fun ExpressiveEggPlayground(
         effectsSpec,
         label = "eggBackdrop",
     )
-    val orbiterPalette = listOf(primaryColor, secondaryColor, tertiaryColor, accentColor)
+    val orbiterPalette = remember(primaryColor, secondaryColor, tertiaryColor, accentColor) {
+        listOf(primaryColor, secondaryColor, tertiaryColor, accentColor)
+    }
+    val orbiterShapes = mapOf(
+        ExpressiveShapePreset.COOKIE_7 to ExpressiveShapePreset.COOKIE_7.toComposeShape(),
+        ExpressiveShapePreset.SOFT_BURST to ExpressiveShapePreset.SOFT_BURST.toComposeShape(),
+        ExpressiveShapePreset.COOKIE_9 to ExpressiveShapePreset.COOKIE_9.toComposeShape(),
+        ExpressiveShapePreset.CLOVER to ExpressiveShapePreset.CLOVER.toComposeShape(),
+        ExpressiveShapePreset.SQUIRCLE to ExpressiveShapePreset.SQUIRCLE.toComposeShape(),
+        ExpressiveShapePreset.PILL to ExpressiveShapePreset.PILL.toComposeShape(),
+    )
 
     fun advanceShapePreset(spawnOrbiter: Boolean) {
         val nextIdx = (toPresetIndex + 1) % PresetCycle.size
@@ -401,25 +430,6 @@ fun ExpressiveEggPlayground(
         )
     }
 
-    val idleSpinDeg = if (reducedMotion) 0f else ambientSeconds * 9f
-    val totalRotationDeg = spinDegrees.value + idleSpinDeg
-    val haloRotationDeg = -totalRotationDeg * 0.55f
-
-    val centerpieceShape = remember(currentMorph, morphAnim.value, totalRotationDeg) {
-        MorphPolygonShape(
-            morph = currentMorph,
-            progress = morphAnim.value,
-            rotationDegrees = totalRotationDeg,
-        )
-    }
-    val haloShape = remember(haloMorph, morphAnim.value, haloRotationDeg) {
-        MorphPolygonShape(
-            morph = haloMorph,
-            progress = (morphAnim.value * 0.55f).coerceIn(0f, 1f),
-            rotationDegrees = haloRotationDeg,
-        )
-    }
-
     val activePreset = PresetCycle[toPresetIndex]
     val activePresetLabel = when (activePreset) {
         ExpressiveShapePreset.COOKIE_7 -> stringResource(R.string.egg_shape_cookie)
@@ -429,15 +439,26 @@ fun ExpressiveEggPlayground(
         ExpressiveShapePreset.PILL -> stringResource(R.string.egg_shape_pill)
         else -> activePreset.name
     }
+    val selectedMoodLabel = moodLabel(selectedMood)
+    val centerpieceDescription = stringResource(
+        R.string.egg_centerpiece_description,
+        activePresetLabel,
+        selectedMoodLabel,
+        orbiters.size,
+    )
+    val morphActionLabel = stringResource(R.string.egg_action_morph)
+    val burstActionLabel = stringResource(R.string.egg_action_trigger_burst)
+    val cycleActionLabel = stringResource(R.string.egg_action_cycle_shape)
+    val resetActionLabel = stringResource(R.string.egg_action_reset)
 
-    val moodOptions = remember(holidayColors) {
+    val availableMoods = remember(holidayColors) {
         buildList {
-            add(ExpressiveSegmentOption(PaletteMood.MONET, "Monet"))
-            add(ExpressiveSegmentOption(PaletteMood.BLOOM, "Bloom"))
-            add(ExpressiveSegmentOption(PaletteMood.SOLAR, "Solar"))
-            add(ExpressiveSegmentOption(PaletteMood.AURORA, "Aurora"))
+            add(PaletteMood.MONET)
+            add(PaletteMood.BLOOM)
+            add(PaletteMood.SOLAR)
+            add(PaletteMood.AURORA)
             if (holidayColors != null) {
-                add(ExpressiveSegmentOption(PaletteMood.HOLIDAY, "Holiday"))
+                add(PaletteMood.HOLIDAY)
             }
         }
     }
@@ -447,12 +468,14 @@ fun ExpressiveEggPlayground(
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.surface),
     ) {
+        val isCompactHeight = maxHeight < 520.dp
         val arenaWidthPx = with(density) { maxWidth.toPx() }
         val arenaHeightPx = with(density) { maxHeight.toPx() }
-        val centerpieceBaseSize = 216.dp
+        val centerpieceBaseSize = if (isCompactHeight) 140.dp else 216.dp
+        val orbiterDistanceFactor = if (isCompactHeight) 0.68f else 1f
         val centerpieceRadiusPx = with(density) { (centerpieceBaseSize / 2).toPx() }
 
-        // Ambient radial glow canvas behind the playground
+        // Ambient radial glow canvas behind the playground (reads centerOffset only in draw phase)
         Canvas(modifier = Modifier.fillMaxSize()) {
             val anchor = center + centerOffset.value
             drawCircle(
@@ -474,7 +497,7 @@ fun ExpressiveEggPlayground(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .pointerInput(reducedMotion, arenaWidthPx, arenaHeightPx) {
+                .pointerInput(reducedMotion, arenaWidthPx, arenaHeightPx, centerpieceRadiusPx) {
                     val touchSlop = viewConfiguration.touchSlop
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
@@ -552,7 +575,6 @@ fun ExpressiveEggPlayground(
                                     val nextX = (centerOffset.value.x + pan.x).coerceIn(-boundX, boundX)
                                     val nextY = (centerOffset.value.y + pan.y).coerceIn(-boundY, boundY)
 
-                                    // Impart subtle angular torque when dragging off-center
                                     val centroid = event.calculateCentroid(useCurrent = true)
                                     val rel = centroid - (Offset(arenaWidthPx / 2f, arenaHeightPx / 2f) + centerOffset.value)
                                     val crossTorque = (rel.x * pan.y - rel.y * pan.x) * 0.0008f
@@ -626,7 +648,6 @@ fun ExpressiveEggPlayground(
                                             spinVel = -spinVel * 0.8f
                                         }
 
-                                        // Exponential air drag
                                         val damping = 1f - (3.2f * dt).coerceAtMost(0.25f)
                                         vx *= damping
                                         vy *= damping
@@ -643,63 +664,61 @@ fun ExpressiveEggPlayground(
                 },
             contentAlignment = Alignment.Center,
         ) {
-            // Orbiting Harmonic Mini-Polygons
+            // Orbiting Harmonic Mini-Polygons (layout + graphicsLayer reads only -> zero recomposition)
             orbiters.forEach { orbiter ->
-                val angleRad = if (reducedMotion) {
-                    orbiter.phaseOffsetRad
-                } else {
-                    orbiter.phaseOffsetRad + ambientSeconds * orbiter.angularSpeedRadPerSec
-                }
-                val radiusPx = with(density) {
-                    (orbiter.orbitRadiusDp.dp * centerScale.value.coerceIn(0.8f, 1.3f)).toPx()
-                }
-                val ox = centerOffset.value.x + cos(angleRad) * radiusPx
-                val oy = centerOffset.value.y + sin(angleRad) * radiusPx
-                val orbiterShape = orbiter.preset.toComposeShape()
-                val orbiterColor = orbiterPalette[orbiter.colorIndex % orbiterPalette.size]
-                val selfSpin = if (reducedMotion) 0f else (angleRad * 57.2958f)
+                key(orbiter.id) {
+                    val orbiterShape = orbiterShapes[orbiter.preset] ?: orbiter.preset.toComposeShape()
+                    val orbiterColor = orbiterPalette[orbiter.colorIndex % orbiterPalette.size]
 
-                Box(
-                    modifier = Modifier
-                        .offset { IntOffset(ox.roundToInt(), oy.roundToInt()) }
-                        .size(orbiter.sizeDp.dp)
-                        .graphicsLayer {
-                            rotationZ = selfSpin
-                        }
-                        .clip(orbiterShape)
-                        .background(orbiterColor.copy(alpha = 0.88f))
-                        .border(
-                            BorderStroke(1.dp, Color.White.copy(alpha = 0.35f)),
-                            orbiterShape,
-                        ),
-                )
+                    Box(
+                        modifier = Modifier
+                            .offset {
+                                val angleRad = if (reducedMotion) {
+                                    orbiter.phaseOffsetRad
+                                } else {
+                                    orbiter.phaseOffsetRad +
+                                        ambientSecondsState.floatValue * orbiter.angularSpeedRadPerSec
+                                }
+                                val radiusPx = (
+                                    orbiter.orbitRadiusDp.dp *
+                                        orbiterDistanceFactor *
+                                        centerScale.value.coerceIn(0.8f, 1.3f)
+                                    ).toPx()
+                                val ox = centerOffset.value.x + cos(angleRad) * radiusPx
+                                val oy = centerOffset.value.y + sin(angleRad) * radiusPx
+                                IntOffset(ox.roundToInt(), oy.roundToInt())
+                            }
+                            .size((orbiter.sizeDp * orbiterDistanceFactor).dp)
+                            .graphicsLayer {
+                                if (!reducedMotion) {
+                                    val angleRad = orbiter.phaseOffsetRad +
+                                        ambientSecondsState.floatValue * orbiter.angularSpeedRadPerSec
+                                    rotationZ = angleRad * 57.2958f
+                                }
+                            }
+                            .clip(orbiterShape)
+                            .background(orbiterColor.copy(alpha = 0.88f))
+                            .border(
+                                BorderStroke(1.dp, Color.White.copy(alpha = 0.35f)),
+                                orbiterShape,
+                            ),
+                    )
+                }
             }
 
-            // Outer Counter-Rotating Sculpted Halo
-            Box(
-                modifier = Modifier
-                    .offset {
-                        IntOffset(
-                            centerOffset.value.x.roundToInt(),
-                            centerOffset.value.y.roundToInt(),
-                        )
-                    }
-                    .size(centerpieceBaseSize * 1.24f)
-                    .graphicsLayer {
-                        scaleX = centerScale.value
-                        scaleY = centerScale.value
-                    }
-                    .clip(haloShape)
-                    .background(
-                        Brush.sweepGradient(
-                            colors = listOf(
-                                secondaryColor.copy(alpha = 0.28f),
-                                accentColor.copy(alpha = 0.36f),
-                                tertiaryColor.copy(alpha = 0.28f),
-                                secondaryColor.copy(alpha = 0.28f),
-                            )
-                        )
-                    ),
+            // Outer Counter-Rotating Sculpted Halo (rotation deferred to graphicsLayer)
+            SculptedHaloLayer(
+                haloMorph = haloMorph,
+                morphProgressProvider = { morphAnim.value },
+                centerOffsetProvider = { centerOffset.value },
+                centerScaleProvider = { centerScale.value },
+                spinDegreesProvider = { spinDegrees.value },
+                ambientSecondsState = ambientSecondsState,
+                reducedMotion = reducedMotion,
+                size = centerpieceBaseSize * 1.24f,
+                secondaryColor = secondaryColor,
+                accentColor = accentColor,
+                tertiaryColor = tertiaryColor,
             )
 
             // Main Interactive ExpressiveOS 2.0 Morphing Centerpiece
@@ -713,25 +732,47 @@ fun ExpressiveEggPlayground(
                     }
                     .size(centerpieceBaseSize)
                     .graphicsLayer {
-                        scaleX = centerScale.value
-                        scaleY = centerScale.value
+                        val s = centerScale.value
+                        scaleX = s
+                        scaleY = s
                     }
-                    .clip(centerpieceShape)
-                    .background(
-                        Brush.linearGradient(
-                            colors = listOf(
-                                primaryColor,
-                                accentColor,
-                                tertiaryColor,
-                            )
+                    .semantics(mergeDescendants = true) {
+                        contentDescription = centerpieceDescription
+                        role = Role.Button
+                        onClick(label = morphActionLabel) {
+                            advanceShapePreset(spawnOrbiter = false)
+                            true
+                        }
+                        customActions = listOf(
+                            CustomAccessibilityAction(label = burstActionLabel) {
+                                triggerHarmonicBurst()
+                                true
+                            },
+                            CustomAccessibilityAction(label = cycleActionLabel) {
+                                advanceShapePreset(spawnOrbiter = false)
+                                true
+                            },
+                            CustomAccessibilityAction(label = resetActionLabel) {
+                                resetPlayground()
+                                true
+                            },
                         )
-                    )
-                    .border(
-                        BorderStroke(2.dp, Color.White.copy(alpha = if (darkTheme) 0.28f else 0.55f)),
-                        centerpieceShape,
-                    ),
+                    },
                 contentAlignment = Alignment.Center,
             ) {
+                // Rotating polygon body isolated from upright text overlay & rotated strictly on GPU
+                SculptedCenterpieceBody(
+                    currentMorph = currentMorph,
+                    morphProgressProvider = { morphAnim.value },
+                    spinDegreesProvider = { spinDegrees.value },
+                    ambientSecondsState = ambientSecondsState,
+                    reducedMotion = reducedMotion,
+                    darkTheme = darkTheme,
+                    primaryColor = primaryColor,
+                    accentColor = accentColor,
+                    tertiaryColor = tertiaryColor,
+                )
+
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center,
@@ -741,15 +782,15 @@ fun ExpressiveEggPlayground(
                         style = TextStyle(
                             fontFamily = GoogleSansFlexFontFamily,
                             fontWeight = FontWeight.ExtraBold,
-                            fontSize = 62.sp,
-                            lineHeight = 64.sp,
+                            fontSize = if (isCompactHeight) 44.sp else 62.sp,
+                            lineHeight = if (isCompactHeight) 46.sp else 64.sp,
                             letterSpacing = (-1.5).sp,
                         ).withTabularNums(),
                         color = onCenterpieceColor,
                     )
                     Surface(
                         shape = CircleShape,
-                        color = onCenterpieceColor.copy(alpha = 0.16f),
+                        color = onCenterpieceColor.copy(alpha = 0.18f),
                     ) {
                         Text(
                             text = activePresetLabel,
@@ -760,6 +801,8 @@ fun ExpressiveEggPlayground(
                                 lineHeight = 16.sp,
                             ).withTabularNums(),
                             color = onCenterpieceColor,
+                            maxLines = 1,
+                            softWrap = false,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
                         )
                     }
@@ -768,27 +811,38 @@ fun ExpressiveEggPlayground(
         }
 
         // Top ExpressiveOS 2.0 · Android 17 Header Bar
+        val harmonicsSpoken = stringResource(
+            R.string.egg_harmonics_counter,
+            orbiters.size,
+            tapCount,
+        )
+        val harmonicsCompact = stringResource(
+            R.string.egg_harmonics_counter_compact,
+            orbiters.size,
+            tapCount,
+        )
         Column(
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .windowInsetsPadding(WindowInsets.safeDrawing)
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
+                .padding(horizontal = 16.dp, vertical = if (isCompactHeight) 6.dp else 12.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 ExpressiveBlurSurface(
                     shape = CircleShape,
                     tintColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    modifier = Modifier.weight(1f, fill = false),
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                     ) {
                         Box(
                             modifier = Modifier
@@ -802,63 +856,68 @@ fun ExpressiveEggPlayground(
                             style = TextStyle(
                                 fontFamily = GoogleSansFlexFontFamily,
                                 fontWeight = FontWeight.Bold,
-                                fontSize = 14.sp,
+                                fontSize = 13.sp,
                                 lineHeight = 18.sp,
                             ).withTabularNums(),
                             color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }
 
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Surface(
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.secondaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                    ) {
-                        Text(
-                            text = stringResource(
-                                R.string.egg_harmonics_counter,
-                                orbiters.size,
-                                tapCount,
-                            ),
-                            style = TextStyle(
-                                fontFamily = GoogleSansFlexFontFamily,
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 12.sp,
-                                lineHeight = 16.sp,
-                            ).withTabularNums(),
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                        )
-                    }
+                Spacer(modifier = Modifier.weight(0.01f))
 
-                    FilledTonalIconButton(
-                        onClick = {
-                            haptics.performStepTick()
-                            onClose()
-                        },
-                        colors = IconButtonDefaults.filledTonalIconButtonColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            contentColor = MaterialTheme.colorScheme.onSurface,
-                        ),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Close,
-                            contentDescription = stringResource(R.string.egg_action_close),
-                        )
-                    }
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                    modifier = Modifier.semantics(mergeDescendants = true) {
+                        contentDescription = harmonicsSpoken
+                    },
+                ) {
+                    Text(
+                        text = harmonicsCompact,
+                        style = TextStyle(
+                            fontFamily = GoogleSansFlexFontFamily,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 12.sp,
+                            lineHeight = 18.sp,
+                        ).withTabularNums(),
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    )
+                }
+
+                FilledTonalIconButton(
+                    onClick = {
+                        haptics.performStepTick()
+                        onClose()
+                    },
+                    modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
+                    colors = IconButtonDefaults.filledTonalIconButtonColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        contentColor = MaterialTheme.colorScheme.onSurface,
+                    ),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = stringResource(R.string.egg_action_close),
+                    )
                 }
             }
 
-            Text(
-                text = stringResource(R.string.egg_hint_subtitle),
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-            )
+            if (!isCompactHeight) {
+                Text(
+                    text = stringResource(R.string.egg_hint_subtitle),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
 
         // Bottom Floating Tonal Palette Switcher & Harmonic Controls
@@ -868,32 +927,91 @@ fun ExpressiveEggPlayground(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .windowInsetsPadding(WindowInsets.safeDrawing)
-                .padding(horizontal = 16.dp, vertical = 12.dp)
+                .padding(horizontal = 16.dp, vertical = if (isCompactHeight) 6.dp else 12.dp)
+                .widthIn(max = 560.dp)
                 .fillMaxWidth(),
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                    .padding(if (isCompactHeight) 10.dp else 14.dp),
+                verticalArrangement = Arrangement.spacedBy(if (isCompactHeight) 8.dp else 10.dp),
             ) {
-                ExpressiveSegmentedButtonRow(
-                    options = moodOptions.map { option ->
-                        val localizedLabel = when (option.value) {
-                            PaletteMood.MONET -> stringResource(R.string.egg_mood_monet)
-                            PaletteMood.BLOOM -> stringResource(R.string.egg_mood_bloom)
-                            PaletteMood.SOLAR -> stringResource(R.string.egg_mood_solar)
-                            PaletteMood.AURORA -> stringResource(R.string.egg_mood_aurora)
-                            PaletteMood.HOLIDAY -> stringResource(R.string.egg_mood_holiday)
+                LazyRow(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .selectableGroup(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    items(availableMoods, key = { it.name }) { mood ->
+                        val isSelected = mood == selectedMood
+                        val label = moodLabel(mood)
+                        val cornerRadius by animateDpAsState(
+                            targetValue = if (isSelected) 16.dp else 24.dp,
+                            animationSpec = if (reducedMotion) {
+                                snap()
+                            } else {
+                                MaterialTheme.motionScheme.fastSpatialSpec()
+                            },
+                            label = "moodChipRadius",
+                        )
+                        val chipBg by animateColorAsState(
+                            targetValue = if (isSelected) {
+                                MaterialTheme.colorScheme.primaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainer
+                            },
+                            animationSpec = effectsSpec,
+                            label = "moodChipBg",
+                        )
+                        val chipFg by animateColorAsState(
+                            targetValue = if (isSelected) {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            },
+                            animationSpec = effectsSpec,
+                            label = "moodChipFg",
+                        )
+                        val chipShape = RoundedCornerShape(cornerRadius)
+                        Surface(
+                            shape = chipShape,
+                            color = chipBg,
+                            contentColor = chipFg,
+                            border = if (isSelected) {
+                                null
+                            } else {
+                                BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                            },
+                            modifier = Modifier
+                                .defaultMinSize(minHeight = 48.dp)
+                                .clip(chipShape)
+                                .selectable(
+                                    selected = isSelected,
+                                    role = Role.RadioButton,
+                                    onClick = {
+                                        if (!isSelected) {
+                                            selectedMood = mood
+                                            haptics.performConfirm()
+                                        }
+                                    },
+                                ),
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                            ) {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
+                            }
                         }
-                        option.copy(label = localizedLabel)
-                    },
-                    selectedValue = selectedMood,
-                    onValueSelected = { mood ->
-                        selectedMood = mood
-                        haptics.performConfirm()
-                    },
-                )
+                    }
+                }
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -917,7 +1035,11 @@ fun ExpressiveEggPlayground(
                             )
                         },
                     ) {
-                        Text(text = stringResource(R.string.egg_action_burst))
+                        Text(
+                            text = stringResource(R.string.egg_action_burst),
+                            maxLines = 1,
+                            softWrap = false,
+                        )
                     }
 
                     ExpressiveMorphButton(
@@ -936,12 +1058,129 @@ fun ExpressiveEggPlayground(
                             )
                         },
                     ) {
-                        Text(text = stringResource(R.string.egg_action_reset))
+                        Text(
+                            text = stringResource(R.string.egg_action_reset),
+                            maxLines = 1,
+                            softWrap = false,
+                        )
                     }
                 }
             }
         }
     }
+}
+
+@Composable
+private fun SculptedHaloLayer(
+    haloMorph: Morph,
+    morphProgressProvider: () -> Float,
+    centerOffsetProvider: () -> Offset,
+    centerScaleProvider: () -> Float,
+    spinDegreesProvider: () -> Float,
+    ambientSecondsState: FloatState,
+    reducedMotion: Boolean,
+    size: Dp,
+    secondaryColor: Color,
+    accentColor: Color,
+    tertiaryColor: Color,
+) {
+    val morphProgress = morphProgressProvider()
+    val haloShape = remember(haloMorph, morphProgress) {
+        MorphPolygonShape(
+            morph = haloMorph,
+            progress = (morphProgress * 0.55f).coerceIn(0f, 1f),
+            rotationDegrees = 0f,
+        )
+    }
+    val brush = remember(secondaryColor, accentColor, tertiaryColor) {
+        Brush.sweepGradient(
+            colors = listOf(
+                secondaryColor.copy(alpha = 0.28f),
+                accentColor.copy(alpha = 0.36f),
+                tertiaryColor.copy(alpha = 0.28f),
+                secondaryColor.copy(alpha = 0.28f),
+            )
+        )
+    }
+    Box(
+        modifier = Modifier
+            .offset {
+                val off = centerOffsetProvider()
+                IntOffset(off.x.roundToInt(), off.y.roundToInt())
+            }
+            .size(size)
+            .graphicsLayer {
+                val s = centerScaleProvider()
+                scaleX = s
+                scaleY = s
+                val idleSpin = if (reducedMotion) 0f else ambientSecondsState.floatValue * 9f
+                rotationZ = -(spinDegreesProvider() + idleSpin) * 0.55f
+            }
+            .clip(haloShape)
+            .background(brush),
+    )
+}
+
+@Composable
+private fun SculptedCenterpieceBody(
+    currentMorph: Morph,
+    morphProgressProvider: () -> Float,
+    spinDegreesProvider: () -> Float,
+    ambientSecondsState: FloatState,
+    reducedMotion: Boolean,
+    darkTheme: Boolean,
+    primaryColor: Color,
+    accentColor: Color,
+    tertiaryColor: Color,
+) {
+    val morphProgress = morphProgressProvider()
+    val centerpieceShape = remember(currentMorph, morphProgress) {
+        MorphPolygonShape(
+            morph = currentMorph,
+            progress = morphProgress,
+            rotationDegrees = 0f,
+        )
+    }
+    val brush = remember(primaryColor, accentColor, tertiaryColor) {
+        Brush.linearGradient(
+            colors = listOf(
+                primaryColor,
+                accentColor,
+                tertiaryColor,
+            )
+        )
+    }
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .graphicsLayer {
+                val idleSpin = if (reducedMotion) 0f else ambientSecondsState.floatValue * 9f
+                rotationZ = spinDegreesProvider() + idleSpin
+            }
+            .clip(centerpieceShape)
+            .background(brush)
+            .border(
+                BorderStroke(2.dp, Color.White.copy(alpha = if (darkTheme) 0.28f else 0.55f)),
+                centerpieceShape,
+            ),
+    )
+}
+
+@Composable
+private fun moodLabel(mood: PaletteMood): String = when (mood) {
+    PaletteMood.MONET -> stringResource(R.string.egg_mood_monet)
+    PaletteMood.BLOOM -> stringResource(R.string.egg_mood_bloom)
+    PaletteMood.SOLAR -> stringResource(R.string.egg_mood_solar)
+    PaletteMood.AURORA -> stringResource(R.string.egg_mood_aurora)
+    PaletteMood.HOLIDAY -> stringResource(R.string.egg_mood_holiday)
+}
+
+private fun highContrastOnColor(background: Color): Color {
+    val bgLum = background.luminance()
+    val darkInk = Color(0xFF0B0B0B)
+    val whiteContrast = (1.0f + 0.05f) / (bgLum + 0.05f)
+    val darkContrast = (bgLum + 0.05f) / (darkInk.luminance() + 0.05f)
+    return if (whiteContrast >= darkContrast) Color.White else darkInk
 }
 
 @Composable
@@ -979,9 +1218,10 @@ private fun resolveMoodColors(
             backdropTint = Color(0xFFF48C06),
         )
 
+        // #00739E with Color.White achieves 5.32:1 WCAG 2.2 AA contrast (up from 3.47:1)
         PaletteMood.AURORA -> MoodColors(
-            primary = Color(0xFF0096C7),
-            secondary = Color(0xFF00B4D8),
+            primary = Color(0xFF00739E),
+            secondary = Color(0xFF0096C7),
             tertiary = Color(0xFF2EC4B6),
             accent = Color(0xFF5E60CE),
             onCenterpiece = Color.White,
@@ -995,7 +1235,7 @@ private fun resolveMoodColors(
                     secondary = holidayPalette[1],
                     tertiary = holidayPalette[2],
                     accent = holidayPalette[3],
-                    onCenterpiece = Color.White,
+                    onCenterpiece = highContrastOnColor(holidayPalette[0]),
                     backdropTint = holidayPalette[0],
                 )
             } else {

@@ -20,6 +20,11 @@
     <string name="egg_shape_squircle">Squircle</string>
     <string name="egg_shape_pill">Pill</string>
     <string name="egg_harmonics_counter">Harmonics <xliff:g id="count" example="4">%1$d</xliff:g> · Taps <xliff:g id="taps" example="12">%2$d</xliff:g></string>
+    <string name="egg_harmonics_counter_compact">H<xliff:g id="count" example="3">%1$d</xliff:g> · <xliff:g id="taps" example="0">%2$d</xliff:g></string>
+    <string name="egg_centerpiece_description">ExpressiveOS 2.0 centerpiece, shape <xliff:g id="shape" example="Cookie 7">%1$s</xliff:g>, mood <xliff:g id="mood" example="Monet">%2$s</xliff:g>, <xliff:g id="harmonics" example="3">%3$d</xliff:g> harmonics</string>
+    <string name="egg_action_morph">Morph shape</string>
+    <string name="egg_action_trigger_burst">Trigger harmonic burst</string>
+    <string name="egg_action_cycle_shape">Cycle shape</string>
     <string name="egg_action_burst">Burst</string>
     <string name="egg_action_reset">Reset</string>
     <string name="egg_action_close">Close</string>
