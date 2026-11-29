@@ -77,6 +77,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.FloatState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -116,6 +117,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -139,6 +141,8 @@ import kotlin.math.hypot
 import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
@@ -161,6 +165,12 @@ private data class MoodColors(
     val accent: Color,
     val onCenterpiece: Color,
     val backdropTint: Color,
+)
+
+private data class DragSnapUpdate(
+    val offset: Offset,
+    val scale: Float? = null,
+    val spin: Float? = null,
 )
 
 private data class HarmonicOrbiter(
@@ -284,14 +294,29 @@ fun ExpressiveEggPlayground(
     val orbiterPalette = remember(primaryColor, secondaryColor, tertiaryColor, accentColor) {
         listOf(primaryColor, secondaryColor, tertiaryColor, accentColor)
     }
-    val orbiterShapes = mapOf(
-        ExpressiveShapePreset.COOKIE_7 to ExpressiveShapePreset.COOKIE_7.toComposeShape(),
-        ExpressiveShapePreset.SOFT_BURST to ExpressiveShapePreset.SOFT_BURST.toComposeShape(),
-        ExpressiveShapePreset.COOKIE_9 to ExpressiveShapePreset.COOKIE_9.toComposeShape(),
-        ExpressiveShapePreset.CLOVER to ExpressiveShapePreset.CLOVER.toComposeShape(),
-        ExpressiveShapePreset.SQUIRCLE to ExpressiveShapePreset.SQUIRCLE.toComposeShape(),
-        ExpressiveShapePreset.PILL to ExpressiveShapePreset.PILL.toComposeShape(),
-    )
+    val cookie7Shape = ExpressiveShapePreset.COOKIE_7.toComposeShape()
+    val softBurstShape = ExpressiveShapePreset.SOFT_BURST.toComposeShape()
+    val cookie9Shape = ExpressiveShapePreset.COOKIE_9.toComposeShape()
+    val cloverShape = ExpressiveShapePreset.CLOVER.toComposeShape()
+    val squircleShape = ExpressiveShapePreset.SQUIRCLE.toComposeShape()
+    val pillShape = ExpressiveShapePreset.PILL.toComposeShape()
+    val orbiterShapes = remember(
+        cookie7Shape,
+        softBurstShape,
+        cookie9Shape,
+        cloverShape,
+        squircleShape,
+        pillShape,
+    ) {
+        mapOf(
+            ExpressiveShapePreset.COOKIE_7 to cookie7Shape,
+            ExpressiveShapePreset.SOFT_BURST to softBurstShape,
+            ExpressiveShapePreset.COOKIE_9 to cookie9Shape,
+            ExpressiveShapePreset.CLOVER to cloverShape,
+            ExpressiveShapePreset.SQUIRCLE to squircleShape,
+            ExpressiveShapePreset.PILL to pillShape,
+        )
+    }
 
     fun advanceShapePreset(spawnOrbiter: Boolean) {
         val nextIdx = (toPresetIndex + 1) % PresetCycle.size
@@ -499,98 +524,119 @@ fun ExpressiveEggPlayground(
                 .fillMaxSize()
                 .pointerInput(reducedMotion, arenaWidthPx, arenaHeightPx, centerpieceRadiusPx) {
                     val touchSlop = viewConfiguration.touchSlop
-                    awaitEachGesture {
-                        val down = awaitFirstDown(requireUnconsumed = false)
-                        physicsJob?.cancel()
+                    coroutineScope {
+                        val dragUpdates = Channel<DragSnapUpdate>(Channel.CONFLATED)
+                        val snapConsumer = launch {
+                            for (update in dragUpdates) {
+                                update.scale?.let { centerScale.snapTo(it) }
+                                update.spin?.let { spinDegrees.snapTo(it) }
+                                centerOffset.snapTo(update.offset)
+                            }
+                        }
+                        try {
+                            awaitEachGesture {
+                                val down = awaitFirstDown(requireUnconsumed = false)
+                                physicsJob?.cancel()
 
-                        val velocityTracker = VelocityTracker()
-                        velocityTracker.addPosition(down.uptimeMillis, down.position)
+                                val velocityTracker = VelocityTracker()
+                                velocityTracker.addPosition(down.uptimeMillis, down.position)
 
-                        var movedPastSlop = false
-                        var multiTouchUsed = false
-                        var totalPan = Offset.Zero
-                        var scaleLimitBumped = false
+                                var movedPastSlop = false
+                                var multiTouchUsed = false
+                                var totalPan = Offset.Zero
+                                var scaleLimitBumped = false
+                                var curOffset = centerOffset.value
+                                var curScale = centerScale.value
+                                var curSpin = spinDegrees.value
 
-                        do {
-                            val event = awaitPointerEvent()
-                            val pressedChanges = event.changes.filter { it.pressed }
-                            if (pressedChanges.isEmpty()) break
+                                do {
+                                    val event = awaitPointerEvent()
+                                    val pressedChanges = event.changes.filter { it.pressed }
+                                    if (pressedChanges.isEmpty()) break
 
-                            if (pressedChanges.size >= 2) {
-                                multiTouchUsed = true
-                                val zoom = event.calculateZoom()
-                                val rotation = event.calculateRotation()
-                                val pan = event.calculatePan()
-                                val centroidSize = event.calculateCentroidSize(useCurrent = false)
-                                if (centroidSize > 0f) {
-                                    movedPastSlop = true
-                                }
+                                    if (pressedChanges.size >= 2) {
+                                        multiTouchUsed = true
+                                        val zoom = event.calculateZoom()
+                                        val rotation = event.calculateRotation()
+                                        val pan = event.calculatePan()
+                                        val centroidSize = event.calculateCentroidSize(useCurrent = false)
+                                        if (centroidSize > 0f) {
+                                            movedPastSlop = true
+                                        }
 
-                                val rawNextScale = centerScale.value * zoom
-                                val clampedScale = rawNextScale.coerceIn(0.65f, 1.75f)
-                                if ((rawNextScale < 0.65f || rawNextScale > 1.75f) &&
-                                    !scaleLimitBumped
-                                ) {
-                                    scaleLimitBumped = true
-                                    haptics.performBoundaryBump()
-                                } else if (rawNextScale in 0.68f..1.72f) {
-                                    scaleLimitBumped = false
-                                }
+                                        val rawNextScale = curScale * zoom
+                                        val clampedScale = rawNextScale.coerceIn(0.65f, 1.75f)
+                                        if ((rawNextScale < 0.65f || rawNextScale > 1.75f) &&
+                                            !scaleLimitBumped
+                                        ) {
+                                            scaleLimitBumped = true
+                                            haptics.performBoundaryBump()
+                                        } else if (rawNextScale in 0.68f..1.72f) {
+                                            scaleLimitBumped = false
+                                        }
 
-                                val boundX = ((arenaWidthPx * 0.5f) - centerpieceRadiusPx * clampedScale)
-                                    .coerceAtLeast(48f)
-                                val boundY = ((arenaHeightPx * 0.36f) - centerpieceRadiusPx * clampedScale)
-                                    .coerceAtLeast(48f)
-                                val nextOffset = Offset(
-                                    x = (centerOffset.value.x + pan.x).coerceIn(-boundX, boundX),
-                                    y = (centerOffset.value.y + pan.y).coerceIn(-boundY, boundY),
-                                )
+                                        val boundX = ((arenaWidthPx * 0.5f) - centerpieceRadiusPx * clampedScale)
+                                            .coerceAtLeast(48f)
+                                        val boundY = ((arenaHeightPx * 0.36f) - centerpieceRadiusPx * clampedScale)
+                                            .coerceAtLeast(48f)
+                                        val nextOffset = Offset(
+                                            x = (curOffset.x + pan.x).coerceIn(-boundX, boundX),
+                                            y = (curOffset.y + pan.y).coerceIn(-boundY, boundY),
+                                        )
 
-                                scope.launch {
-                                    centerScale.snapTo(clampedScale)
-                                    spinDegrees.snapTo(spinDegrees.value + rotation)
-                                    centerOffset.snapTo(nextOffset)
-                                }
+                                        curScale = clampedScale
+                                        curSpin += rotation
+                                        curOffset = nextOffset
+                                        dragUpdates.trySend(
+                                            DragSnapUpdate(
+                                                offset = curOffset,
+                                                scale = curScale,
+                                                spin = curSpin,
+                                            )
+                                        )
 
-                                event.changes.forEach { ch ->
-                                    if (ch.positionChanged()) ch.consume()
-                                }
-                            } else {
-                                val change = pressedChanges.first()
-                                velocityTracker.addPosition(change.uptimeMillis, change.position)
-                                val pan = event.calculatePan()
-                                totalPan += pan
+                                        event.changes.forEach { ch ->
+                                            if (ch.positionChanged()) ch.consume()
+                                        }
+                                    } else {
+                                        val change = pressedChanges.first()
+                                        velocityTracker.addPosition(change.uptimeMillis, change.position)
+                                        val pan = event.calculatePan()
+                                        totalPan += pan
 
-                                if (!movedPastSlop && totalPan.getDistance() > touchSlop) {
-                                    movedPastSlop = true
-                                    haptics.performGestureStart()
-                                }
+                                        if (!movedPastSlop && totalPan.getDistance() > touchSlop) {
+                                            movedPastSlop = true
+                                            haptics.performGestureStart()
+                                        }
 
-                                if (movedPastSlop) {
-                                    val effScale = centerScale.value
-                                    val boundX = ((arenaWidthPx * 0.5f) - centerpieceRadiusPx * effScale)
-                                        .coerceAtLeast(48f)
-                                    val boundY = ((arenaHeightPx * 0.36f) - centerpieceRadiusPx * effScale)
-                                        .coerceAtLeast(48f)
-                                    val nextX = (centerOffset.value.x + pan.x).coerceIn(-boundX, boundX)
-                                    val nextY = (centerOffset.value.y + pan.y).coerceIn(-boundY, boundY)
+                                        if (movedPastSlop) {
+                                            val boundX = ((arenaWidthPx * 0.5f) - centerpieceRadiusPx * curScale)
+                                                .coerceAtLeast(48f)
+                                            val boundY = ((arenaHeightPx * 0.36f) - centerpieceRadiusPx * curScale)
+                                                .coerceAtLeast(48f)
+                                            val nextX = (curOffset.x + pan.x).coerceIn(-boundX, boundX)
+                                            val nextY = (curOffset.y + pan.y).coerceIn(-boundY, boundY)
 
-                                    val centroid = event.calculateCentroid(useCurrent = true)
-                                    val rel = centroid - (Offset(arenaWidthPx / 2f, arenaHeightPx / 2f) + centerOffset.value)
-                                    val crossTorque = (rel.x * pan.y - rel.y * pan.x) * 0.0008f
+                                            val centroid = event.calculateCentroid(useCurrent = true)
+                                            val rel = centroid - (Offset(arenaWidthPx / 2f, arenaHeightPx / 2f) + curOffset)
+                                            val crossTorque = (rel.x * pan.y - rel.y * pan.x) * 0.0008f
 
-                                    scope.launch {
-                                        centerOffset.snapTo(Offset(nextX, nextY))
-                                        if (!reducedMotion) {
-                                            spinDegrees.snapTo(spinDegrees.value + crossTorque)
+                                            curOffset = Offset(nextX, nextY)
+                                            if (!reducedMotion) {
+                                                curSpin += crossTorque
+                                            }
+                                            dragUpdates.trySend(
+                                                DragSnapUpdate(
+                                                    offset = curOffset,
+                                                    spin = if (!reducedMotion) curSpin else null,
+                                                )
+                                            )
+                                            if (change.positionChanged()) {
+                                                change.consume()
+                                            }
                                         }
                                     }
-                                    if (change.positionChanged()) {
-                                        change.consume()
-                                    }
-                                }
-                            }
-                        } while (event.changes.any { it.pressed })
+                                } while (event.changes.any { it.pressed })
 
                         if (!movedPastSlop && !multiTouchUsed) {
                             val nowUptime = SystemClock.uptimeMillis()
@@ -605,8 +651,8 @@ fun ExpressiveEggPlayground(
                                     var vx = vel.x.coerceIn(-4200f, 4200f)
                                     var vy = vel.y.coerceIn(-4200f, 4200f)
                                     var spinVel = ((vx - vy) * 0.045f).coerceIn(-360f, 360f)
-                                    var pos = centerOffset.value
-                                    val effScale = centerScale.value
+                                    var pos = curOffset
+                                    val effScale = curScale
                                     val boundX = ((arenaWidthPx * 0.5f) - centerpieceRadiusPx * effScale)
                                         .coerceAtLeast(48f)
                                     val boundY = ((arenaHeightPx * 0.36f) - centerpieceRadiusPx * effScale)
@@ -661,6 +707,11 @@ fun ExpressiveEggPlayground(
                             }
                         }
                     }
+                        } finally {
+                            dragUpdates.close()
+                            snapConsumer.cancel()
+                        }
+                    }
                 },
             contentAlignment = Alignment.Center,
         ) {
@@ -699,7 +750,12 @@ fun ExpressiveEggPlayground(
                             .clip(orbiterShape)
                             .background(orbiterColor.copy(alpha = 0.88f))
                             .border(
-                                BorderStroke(1.dp, Color.White.copy(alpha = 0.35f)),
+                                BorderStroke(
+                                    1.dp,
+                                    MaterialTheme.colorScheme.outlineVariant.copy(
+                                        alpha = if (darkTheme) 0.55f else 0.75f,
+                                    ),
+                                ),
                                 orbiterShape,
                             ),
                     )
@@ -773,38 +829,50 @@ fun ExpressiveEggPlayground(
                     tertiaryColor = tertiaryColor,
                 )
 
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center,
-                ) {
-                    Text(
-                        text = stringResource(R.string.egg_centerpiece_monogram),
-                        style = TextStyle(
-                            fontFamily = GoogleSansFlexFontFamily,
-                            fontWeight = FontWeight.ExtraBold,
-                            fontSize = if (isCompactHeight) 44.sp else 62.sp,
-                            lineHeight = if (isCompactHeight) 46.sp else 64.sp,
-                            letterSpacing = (-1.5).sp,
-                        ).withTabularNums(),
-                        color = onCenterpieceColor,
+                val cappedCenterpieceDensity = remember(density) {
+                    Density(
+                        density = density.density,
+                        fontScale = density.fontScale.coerceAtMost(1.25f),
                     )
-                    Surface(
-                        shape = CircleShape,
-                        color = onCenterpieceColor.copy(alpha = 0.18f),
+                }
+                CompositionLocalProvider(LocalDensity provides cappedCenterpieceDensity) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
+                        modifier = Modifier.padding(horizontal = 12.dp),
                     ) {
                         Text(
-                            text = activePresetLabel,
+                            text = stringResource(R.string.egg_centerpiece_monogram),
                             style = TextStyle(
                                 fontFamily = GoogleSansFlexFontFamily,
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 12.sp,
-                                lineHeight = 16.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = if (isCompactHeight) 44.sp else 62.sp,
+                                lineHeight = if (isCompactHeight) 46.sp else 64.sp,
+                                letterSpacing = (-1.5).sp,
                             ).withTabularNums(),
                             color = onCenterpieceColor,
                             maxLines = 1,
                             softWrap = false,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
                         )
+                        Surface(
+                            shape = CircleShape,
+                            color = onCenterpieceColor.copy(alpha = 0.18f),
+                        ) {
+                            Text(
+                                text = activePresetLabel,
+                                style = TextStyle(
+                                    fontFamily = GoogleSansFlexFontFamily,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 12.sp,
+                                    lineHeight = 16.sp,
+                                ).withTabularNums(),
+                                color = onCenterpieceColor,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+                            )
+                        }
                     }
                 }
             }
@@ -1013,56 +1081,114 @@ fun ExpressiveEggPlayground(
                     }
                 }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    ExpressiveMorphButton(
-                        onClick = { triggerHarmonicBurst() },
-                        modifier = Modifier.weight(1f),
-                        restingPreset = ExpressiveShapePreset.PILL,
-                        pressedPreset = ExpressiveShapePreset.SQUIRCLE,
-                        containerColor = primaryColor,
-                        contentColor = onCenterpieceColor,
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-                        hapticOnClick = false,
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.Rounded.AutoAwesome,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp),
-                            )
-                        },
+                val stackActions = density.fontScale >= 1.5f
+                if (stackActions) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Text(
-                            text = stringResource(R.string.egg_action_burst),
-                            maxLines = 1,
-                            softWrap = false,
-                        )
-                    }
+                        ExpressiveMorphButton(
+                            onClick = { triggerHarmonicBurst() },
+                            modifier = Modifier.fillMaxWidth(),
+                            restingPreset = ExpressiveShapePreset.PILL,
+                            pressedPreset = ExpressiveShapePreset.SQUIRCLE,
+                            containerColor = primaryColor,
+                            contentColor = onCenterpieceColor,
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                            hapticOnClick = false,
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Rounded.AutoAwesome,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            },
+                        ) {
+                            Text(
+                                text = stringResource(R.string.egg_action_burst),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
 
-                    ExpressiveMorphButton(
-                        onClick = { resetPlayground() },
-                        restingPreset = ExpressiveShapePreset.PILL,
-                        pressedPreset = ExpressiveShapePreset.SQUIRCLE,
-                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-                        hapticOnClick = false,
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.Rounded.Refresh,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp),
+                        ExpressiveMorphButton(
+                            onClick = { resetPlayground() },
+                            modifier = Modifier.fillMaxWidth(),
+                            restingPreset = ExpressiveShapePreset.PILL,
+                            pressedPreset = ExpressiveShapePreset.SQUIRCLE,
+                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                            hapticOnClick = false,
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Rounded.Refresh,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            },
+                        ) {
+                            Text(
+                                text = stringResource(R.string.egg_action_reset),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
-                        },
+                        }
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text(
-                            text = stringResource(R.string.egg_action_reset),
-                            maxLines = 1,
-                            softWrap = false,
-                        )
+                        ExpressiveMorphButton(
+                            onClick = { triggerHarmonicBurst() },
+                            modifier = Modifier.weight(1f),
+                            restingPreset = ExpressiveShapePreset.PILL,
+                            pressedPreset = ExpressiveShapePreset.SQUIRCLE,
+                            containerColor = primaryColor,
+                            contentColor = onCenterpieceColor,
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                            hapticOnClick = false,
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Rounded.AutoAwesome,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            },
+                        ) {
+                            Text(
+                                text = stringResource(R.string.egg_action_burst),
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+
+                        ExpressiveMorphButton(
+                            onClick = { resetPlayground() },
+                            restingPreset = ExpressiveShapePreset.PILL,
+                            pressedPreset = ExpressiveShapePreset.SQUIRCLE,
+                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                            hapticOnClick = false,
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Rounded.Refresh,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            },
+                        ) {
+                            Text(
+                                text = stringResource(R.string.egg_action_reset),
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
                 }
             }
@@ -1160,7 +1286,12 @@ private fun SculptedCenterpieceBody(
             .clip(centerpieceShape)
             .background(brush)
             .border(
-                BorderStroke(2.dp, Color.White.copy(alpha = if (darkTheme) 0.28f else 0.55f)),
+                BorderStroke(
+                    2.dp,
+                    MaterialTheme.colorScheme.outlineVariant.copy(
+                        alpha = if (darkTheme) 0.50f else 0.72f,
+                    ),
+                ),
                 centerpieceShape,
             ),
     )
